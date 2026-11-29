@@ -54,6 +54,7 @@ def observe_site(db, request):
     db.execute("INSERT INTO inventories VALUES (?, ?, ?, ?, ?, ?, ?)",
                (site, revision, generation, previous, canonical(observed), stamp, size))
     db.execute("UPDATE site_heads SET inventory_revision = ? WHERE site = ?", (revision, site))
+    release_fenced_holds(db, site, generation, revision)
     delta = differences(image_tree(db, state["active"]) if state["active"] else [], observed)
     return accepted("inventory_drift" if any(delta.values()) else "inventory_current",
                     site=site, revision=revision, generation=generation, bytes=size, **delta)
@@ -73,6 +74,63 @@ def admit(db, state, observed, image):
     required = max(observed["bytes"], physical_bytes) + fallback_bytes + image["bytes"]
     demand(required <= state["quota"], "staging_capacity_exceeded", required=required, quota=state["quota"])
     return required
+
+
+def entitlement_lot(db, cartridge):
+    return db.execute("SELECT * FROM entitlements WHERE cartridge = ?", (cartridge,)).fetchone()
+
+
+def reserve_entitlement(db, image):
+    """Hold one shared-media entitlement for a newly opened stage.
+
+    Media without a declared ``uses`` cap keep the legacy unlimited behavior.
+    A lot whose unspent pool is exhausted refuses before any stage row exists.
+    """
+    lot = entitlement_lot(db, image["cartridge"])
+    if lot is None:
+        return "unlimited"
+    demand(lot["held"] + lot["consumed"] < lot["total"], "entitlement_exhausted",
+           cartridge=image["cartridge"], total=lot["total"], held=lot["held"], consumed=lot["consumed"])
+    changed = db.execute("UPDATE entitlements SET held = held + 1 WHERE cartridge = ?",
+                         (image["cartridge"],))
+    demand(changed.rowcount == 1, "entitlement_exhausted", cartridge=image["cartridge"])
+    return "held"
+
+
+def consume_entitlement(db, stage):
+    """Permanently spend the entitlement held by a stage at activation."""
+    if stage["entitlement_state"] != "held":
+        return
+    changed = db.execute("""UPDATE entitlements SET held = held - 1, consumed = consumed + 1
+                            WHERE cartridge = (SELECT cartridge FROM materializations WHERE image = ?)""",
+                         (stage["image"],))
+    demand(changed.rowcount == 1, "entitlement_exhausted")
+    db.execute("UPDATE stages SET entitlement_state = 'consumed' WHERE stage = ?", (stage["stage"],))
+
+
+def release_entitlement(db, stage):
+    """Return a held entitlement when a valid preinstall is discarded or fenced."""
+    if stage["entitlement_state"] != "held":
+        return
+    changed = db.execute("""UPDATE entitlements SET held = held - 1
+                            WHERE cartridge = (SELECT cartridge FROM materializations WHERE image = ?)""",
+                         (stage["image"],))
+    demand(changed.rowcount == 1, "entitlement_exhausted")
+    db.execute("UPDATE stages SET entitlement_state = 'released' WHERE stage = ?", (stage["stage"],))
+
+
+def release_fenced_holds(db, site, generation, revision):
+    """Every still-open stage fenced by a new inventory observation loses its hold."""
+    open_stages = db.execute("""SELECT * FROM stages WHERE site = ?
+                                AND state IN ('writing','failed','verified')""", (site,)).fetchall()
+    for stage in open_stages:
+        if (stage["generation"], stage["inventory_revision"]) != (generation, revision):
+            release_entitlement(db, stage)
+
+
+def available_entitlements(db, cartridge):
+    lot = entitlement_lot(db, cartridge)
+    return None if lot is None else lot["total"] - lot["held"] - lot["consumed"]
 
 
 def scan_site(db, request):

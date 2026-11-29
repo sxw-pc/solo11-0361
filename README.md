@@ -18,11 +18,12 @@ Use Python 3.11+ from the repository root. No dependency install is required. Us
 | Command | JSON fields |
 | --- | --- |
 | `declare-release` | `release`, `platform`, `manifest` |
-| `record-cartridge` | `cartridge`, `target`, `format`, `entries`, `base` for delta only |
+| `record-cartridge` | `cartridge`, `target`, `format`, `entries`, `base` for delta only, optional `uses` |
 | `materialize` | `image`, `cartridge`, `base_image` for delta only |
 | `register-site` | `site`, `platform`, `quota` in bytes |
 | `observe-site` | `site`, `generation`, `revision`, `previous` (prior revision or null), `observed` |
 | `start-stage` | `stage`, `site`, `image` |
+| `start-release-wave` | `release`, `candidates` (1–16 images), `pairs` (1–16 unique `{site, stage}`) |
 | `copy-files` | `stage`, `files` |
 | `verify-stage`, `activate`, `discard-stage` | `stage` |
 | `authorize-recovery` | `grant`, `site`, `generation`, `operator`, `route`, `issuer` |
@@ -35,6 +36,14 @@ A manifest or observed inventory is a list of `{path, sha, bytes}` objects. SHA-
 Declare a platform-specific release manifest before recording media. Recording media preserves the declared payload even when a later materialization identifies a broken delta. A delta reads only a previously materialized image with the expected release ID and rechecks all its bytes against the base manifest. The exact target manifest must match before any target bytes are committed. A successfully materialized full and delta cartridge can share a release manifest and have distinct source provenance.
 
 Inventory is independent of release intake. An observation extends the site's revision chain and is bound to the visible generation. An inventory containing unknown or changed files is valid evidence of drift. A delta needs an active release with a matching base ID and byte-for-byte observed metadata. Full replacement is possible with drift when the site has room. Capacity includes observed active bytes, retained fallback bytes, and the entire staged target. The fallback remains charged until visibility changes and the slot pointer is retired.
+
+## Shared-media entitlement ledger
+
+A cartridge may declare a non-negative integer `uses` when recorded. Omitting `uses` keeps the legacy unlimited behavior: no ledger row is created and every preinstall is marked `unlimited`. A cartridge with a cap gets one `entitlements` row whose pool is shared by every image materialized from that cartridge. The snapshot projection exposes `total`, `held`, and `consumed`; available rights are `total - held - consumed`.
+
+Each `start-stage` holds one entitlement before its stage row is written, so an exhausted pool refuses with `entitlement_exhausted` and leaves no preinstall behind. Discarding an open stage returns its hold; activation converts the hold into a permanent `consumed` count that is never refunded, even when the site later changes releases. Any inventory observation (including a byte-identical `scan-site`) that advances the revision fences the open stage and releases its hold immediately, while the stage record itself stays visible with `entitlement_state = released`; activating that fenced stage is then refused. Replaying a request ID returns the archived outcome, so entitlements move at most once per request.
+
+`start-release-wave` plans up to 16 site/stage pairs against 1–16 candidate images of one target release. Sites and stage identifiers must each be unique inside the batch. Each site is probed with the same platform, observed-inventory, delta-base, physical-slot, and capacity gates as the single-site entry; sites that fail every candidate are reported as not started and get no stage. The eligible sites and the shared cartridge pools are solved as a capacitated bipartite matching that maximizes the number of started sites, at most one stage per site. The reproducible tie break prefers delta media over full media (keeping full media available for sites without a qualifying base), then cartridge and image identifiers, then the submitted site order. The response lists every started site with its stage, image, and cartridge, plus the not-started sites.
 
 ## Staging and incident disposition
 

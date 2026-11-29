@@ -1,7 +1,7 @@
 """Independent intake and materialization of release cartridges."""
 import json
 
-from .codec import absent, accepted, canonical, choice, demand, fields, key, row
+from .codec import absent, accepted, canonical, choice, demand, fields, key, number, row
 from .content import (apply_delta, delta_entries, describe_tree, differences, fingerprint,
                       full_entries, manifest, tree_bytes)
 
@@ -36,9 +36,10 @@ def declare_release(db, request):
 
 
 def record_cartridge(db, request):
-    r = fields(request, "cartridge", "target", "format", "entries", optional=("base",))
+    r = fields(request, "cartridge", "target", "format", "entries", optional=("base", "uses"))
     name, target = key(r["cartridge"]), lookup_release(db, key(r["target"]))
     mode = choice(r["format"], "full", "delta")
+    uses = number(r["uses"], minimum=0) if "uses" in r else None
     absent(db, "SELECT 1 FROM cartridges WHERE cartridge = ?", (name,), "cartridge_exists")
     if mode == "full":
         demand("base" not in r, "full_has_no_base")
@@ -49,9 +50,13 @@ def record_cartridge(db, request):
         demand(base != target["release"], "delta_self_base")
         demand(source["platform"] == target["platform"], "delta_platform_mismatch")
         entries = delta_entries(r["entries"])
-    db.execute("INSERT INTO cartridges VALUES (?, ?, ?, ?, ?)",
-               (name, target["release"], base, mode, canonical(entries)))
-    return accepted("cartridge_recorded", cartridge=name, format=mode, base=base, target=target["release"])
+    db.execute("INSERT INTO cartridges VALUES (?, ?, ?, ?, ?, ?)",
+               (name, target["release"], base, mode, canonical(entries), uses))
+    if uses is not None:
+        db.execute("INSERT INTO entitlements(cartridge, total, held, consumed) VALUES (?, ?, 0, 0)",
+                   (name, uses))
+    return accepted("cartridge_recorded", cartridge=name, format=mode, base=base, target=target["release"],
+                    uses=uses)
 
 
 def materialize(db, request):

@@ -10,7 +10,15 @@ CREATE TABLE IF NOT EXISTS cartridges (
     target TEXT NOT NULL REFERENCES releases(release),
     base TEXT REFERENCES releases(release),
     format TEXT NOT NULL CHECK(format IN ('full', 'delta')),
-    entries TEXT NOT NULL
+    entries TEXT NOT NULL,
+    uses INTEGER CHECK(uses IS NULL OR uses >= 0)
+);
+CREATE TABLE IF NOT EXISTS entitlements (
+    cartridge TEXT PRIMARY KEY REFERENCES cartridges(cartridge),
+    total INTEGER NOT NULL CHECK(total >= 0),
+    held INTEGER NOT NULL DEFAULT 0 CHECK(held >= 0),
+    consumed INTEGER NOT NULL DEFAULT 0 CHECK(consumed >= 0),
+    CHECK(held + consumed <= total)
 );
 CREATE TABLE IF NOT EXISTS materializations (
     image TEXT PRIMARY KEY,
@@ -60,6 +68,8 @@ CREATE TABLE IF NOT EXISTS stages (
     generation INTEGER NOT NULL,
     required_bytes INTEGER NOT NULL,
     state TEXT NOT NULL CHECK(state IN ('writing', 'failed', 'verified', 'activated', 'discarded')),
+    entitlement_state TEXT NOT NULL DEFAULT 'unlimited'
+        CHECK(entitlement_state IN ('held', 'unlimited', 'released', 'consumed')),
     FOREIGN KEY(site, inventory_revision) REFERENCES inventories(site, revision)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_stage ON stages(site)

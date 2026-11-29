@@ -35,14 +35,18 @@ class Bench(TestCase):
         return self.run_command("declare-release", "release_declared", release=name,
                                 manifest=describe_tree(content), platform=platform)
 
-    def full(self, release, data, cartridge, image):
-        self.run_command("record-cartridge", "cartridge_recorded", cartridge=cartridge,
-                         target=release, format="full", entries=files(data))
+    def full(self, release, data, cartridge, image, uses=None):
+        request = dict(cartridge=cartridge, target=release, format="full", entries=files(data))
+        if uses is not None:
+            request["uses"] = uses
+        self.run_command("record-cartridge", "cartridge_recorded", **request)
         return self.run_command("materialize", "image_materialized", image=image, cartridge=cartridge)
 
-    def delta(self, release, base, changes, cartridge, image, base_image, expected="image_materialized"):
-        self.run_command("record-cartridge", "cartridge_recorded", cartridge=cartridge, target=release,
-                         base=base, format="delta", entries=changes)
+    def delta(self, release, base, changes, cartridge, image, base_image, expected="image_materialized", uses=None):
+        request = dict(cartridge=cartridge, target=release, base=base, format="delta", entries=changes)
+        if uses is not None:
+            request["uses"] = uses
+        self.run_command("record-cartridge", "cartridge_recorded", **request)
         return self.run_command("materialize", expected, image=image, cartridge=cartridge,
                                 base_image=base_image)
 
