@@ -48,6 +48,23 @@ def restore(db, site, image):
     _set(db, site, "fallback", None, {})
 
 
+def standby_contents(db, site):
+    return dict(db.execute("SELECT path, content FROM standby_files WHERE site = ?", (site,)))
+
+
+def activate_standby(db, site, image, fallback, previous):
+    # Publish the physical standby bytes into the active role, retiring the previous active
+    # content to the fallback slot exactly like a staged activation does.
+    new_contents = standby_contents(db, site)
+    discrepancy = differences(image_tree(db, image), describe_tree(new_contents))
+    demand(not any(discrepancy.values()), "standby_bytes_inconsistent", **discrepancy)
+    if fallback is not None and fallback == previous:
+        _set(db, site, "fallback", fallback, contents(db, site, "active"))
+    else:
+        _set(db, site, "fallback", None, {})
+    _set(db, site, "active", image, new_contents)
+
+
 def change_file(db, request):
     # This command models a local maintenance write or damage signal on an existing slot.
     r = fields(request, "site", "generation", "role", "expected_write", "path", "content")

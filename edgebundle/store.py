@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from .codec import Refusal, accepted, canonical, demand, digest, key
+from .codec import Refusal, canonical, demand, digest, key
 
 
 GENESIS = "0" * 64

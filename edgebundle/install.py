@@ -89,6 +89,12 @@ def activate(db, request):
     stage = stage_row(db, key(fields(request, "stage")["stage"]))
     demand(stage["state"] == "verified", "stage_unverified", state=stage["state"])
     state = fence(db, stage)
+    # A stage preloaded into the fixed standby slot belongs to a trial boot round.  It can only
+    # become active through an executed go-live permit; a plain activation must not bypass the
+    # partition, even when every readback passed.
+    demand(db.execute("SELECT 1 FROM standby_slots WHERE site = ? AND stage = ?",
+                      (stage["site"], stage["stage"])).fetchone() is None,
+           "trial_activate_blocked", stage=stage["stage"])
     observed = current(db, state)
     previous = state["active"]
     fallback = state["fallback"]

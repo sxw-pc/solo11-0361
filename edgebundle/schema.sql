@@ -121,3 +121,134 @@ CREATE TABLE IF NOT EXISTS slot_files (
     PRIMARY KEY(site, role, path),
     FOREIGN KEY(site, role) REFERENCES live_slots(site, role) ON DELETE CASCADE
 );
+-- Trial boot partition: app requirements, fixed standby slot, and single-round dispositions.
+CREATE TABLE IF NOT EXISTS image_apps (
+    image TEXT PRIMARY KEY REFERENCES materializations(image),
+    service TEXT NOT NULL,
+    requires TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS site_capabilities (
+    site TEXT PRIMARY KEY REFERENCES sites(site),
+    apps TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS standby_slots (
+    site TEXT PRIMARY KEY REFERENCES sites(site),
+    stage TEXT NOT NULL REFERENCES stages(stage),
+    image TEXT NOT NULL REFERENCES materializations(image),
+    tree_hash TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS standby_files (
+    site TEXT NOT NULL REFERENCES standby_slots(site),
+    path TEXT NOT NULL,
+    content TEXT NOT NULL,
+    PRIMARY KEY(site, path)
+);
+CREATE TABLE IF NOT EXISTS trial_rounds (
+    round_id TEXT PRIMARY KEY,
+    site TEXT NOT NULL REFERENCES sites(site),
+    standby_image TEXT NOT NULL REFERENCES materializations(image),
+    standby_hash TEXT NOT NULL,
+    readback_attempt INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('open', 'switched', 'closed')),
+    evidence_digest TEXT,
+    UNIQUE(site)
+);
+CREATE TABLE IF NOT EXISTS trial_attempts (
+    round_id TEXT NOT NULL REFERENCES trial_rounds(round_id),
+    attempt INTEGER NOT NULL,
+    passed INTEGER NOT NULL,
+    service TEXT,
+    missing_apps TEXT NOT NULL,
+    evidence_digest TEXT,
+    PRIMARY KEY(round_id, attempt)
+);
+CREATE TABLE IF NOT EXISTS site_inbox (
+    message_id TEXT PRIMARY KEY,
+    msg_type TEXT NOT NULL,
+    round_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    received_seq INTEGER NOT NULL UNIQUE,
+    request_id TEXT NOT NULL,
+    outcome TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trial_dispositions (
+    site TEXT NOT NULL,
+    round_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('switch', 'retain')),
+    request_id TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    active_image TEXT NOT NULL,
+    evidence_digest TEXT,
+    receipt_digest TEXT NOT NULL,
+    PRIMARY KEY(site, round_id)
+);
+CREATE TABLE IF NOT EXISTS trial_closures (
+    round_id TEXT PRIMARY KEY REFERENCES trial_rounds(round_id),
+    site TEXT NOT NULL REFERENCES sites(site),
+    reason TEXT NOT NULL,
+    evidence_digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS site_outbox (
+    round_id TEXT NOT NULL,
+    msg_type TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    PRIMARY KEY(round_id, msg_type)
+);
+-- Control-side ledger: single-use retain grant, durable outbox, and round disposition.
+CREATE TABLE IF NOT EXISTS control_grants (
+    grant_id TEXT PRIMARY KEY,
+    site TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    operator TEXT NOT NULL,
+    issuer TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('held', 'restricted', 'used'))
+);
+CREATE TABLE IF NOT EXISTS control_reports (
+    site TEXT NOT NULL,
+    round_id TEXT NOT NULL,
+    report_digest TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    PRIMARY KEY(site, round_id)
+);
+CREATE TABLE IF NOT EXISTS control_outbox (
+    message_id TEXT PRIMARY KEY,
+    msg_type TEXT NOT NULL,
+    site TEXT NOT NULL,
+    round_id TEXT,
+    request_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('prepared', 'released', 'delivered'))
+);
+CREATE TABLE IF NOT EXISTS control_restrictions (
+    site TEXT NOT NULL,
+    round_id TEXT NOT NULL,
+    grant_id TEXT NOT NULL REFERENCES control_grants(grant_id),
+    message_id TEXT,
+    state TEXT NOT NULL CHECK(state IN ('active', 'finalized')),
+    PRIMARY KEY(site, round_id)
+);
+CREATE TABLE IF NOT EXISTS control_dispositions (
+    site TEXT NOT NULL,
+    round_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('switch', 'retain')),
+    grant_id TEXT,
+    request_id TEXT NOT NULL,
+    receipt_digest TEXT NOT NULL,
+    PRIMARY KEY(site, round_id)
+);
+CREATE TABLE IF NOT EXISTS control_inbox (
+    message_id TEXT PRIMARY KEY,
+    msg_type TEXT NOT NULL,
+    round_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    received_seq INTEGER NOT NULL UNIQUE,
+    request_id TEXT NOT NULL,
+    outcome TEXT NOT NULL
+);

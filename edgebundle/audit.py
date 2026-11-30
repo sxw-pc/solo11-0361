@@ -37,7 +37,11 @@ def replay(source, service, differences):
 
 def compare(source, rebuilt, differences):
     actual, expected = tables(source), tables(rebuilt)
-    for table in sorted(actual ^ expected):
+    # Tables added after a ledger was created are absent from old on-disk ledgers but present in
+    # an empty rebuilt database.  Their absence is an upgrade gap, not audit drift; genuine
+    # projections common to both ledgers are still compared row for row.
+    added_later = expected - actual
+    for table in sorted(actual - expected):
         differences.append({"kind": "projection_presence", "table": table})
     for table in sorted(actual & expected):
         observed, regenerated = snapshot(source, table), snapshot(rebuilt, table)
@@ -46,7 +50,7 @@ def compare(source, rebuilt, differences):
                          min(len(observed), len(regenerated)))
             differences.append({"kind": "projection", "table": table, "first_different_row": first,
                                 "stored_rows": len(observed), "rebuilt_rows": len(regenerated)})
-    return sorted(expected - {"command_journal", "journal_head"})
+    return sorted((expected - {"command_journal", "journal_head"}) - added_later)
 
 
 def audit(source):
